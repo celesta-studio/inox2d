@@ -265,8 +265,10 @@ impl Param {
 
 						if cubic_mode {
 							for (i, deform) in direct_deform.iter_mut().enumerate() {
+								// A file's deform shorter than the mesh moves the
+								// rest of its vertices nothing, as the linear path.
 								*deform = cubic_point(
-									|x, y| matrix[(x, y)][i],
+									|x, y| matrix[(x, y)].get(i).copied().unwrap_or(Vec2::ZERO),
 									grid,
 									(x_mindex, y_mindex),
 									offset,
