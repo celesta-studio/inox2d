@@ -348,9 +348,14 @@ impl ParamCtx {
 		}
 
 		let accessed_nodes: Vec<_> = bindings_bucket.iter().copied().collect();
+		// In one order every time: offsets add up and opacities multiply in
+		// floating point, so another order gives other bits, and a HashMap's
+		// order differs between puppets and processes.
+		let mut values: Vec<_> = self.values.iter().collect();
+		values.sort_by(|a, b| a.0.cmp(b.0));
 		comps.with_node_partitions(accessed_nodes.as_slice(), |mut comps, _| {
-			for (param_name, val) in self.values.iter() {
-				params.get(param_name).unwrap().apply(*val, nodes, &mut comps);
+			for (param_name, val) in &values {
+				params.get(*param_name).unwrap().apply(**val, nodes, &mut comps);
 			}
 		})
 	}

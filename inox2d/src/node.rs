@@ -3,7 +3,7 @@ pub mod drawables;
 
 use crate::math::transform::TransformOffset;
 
-#[derive(Clone, Copy, Hash, Eq, PartialEq, Debug)]
+#[derive(Clone, Copy, Hash, Eq, PartialEq, PartialOrd, Ord, Debug)]
 #[repr(transparent)]
 pub struct InoxNodeUuid(pub(crate) u32);
 

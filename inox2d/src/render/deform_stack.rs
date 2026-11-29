@@ -28,13 +28,13 @@ impl DeformStack {
 			panic!("Required output deform dimensions different from what DeformStack is initialized with.")
 		}
 
-		let direct_deforms = self.stack.values().filter_map(|enabled_deform| {
-			if enabled_deform.0 {
-				let Deform::Direct(ref direct_deform) = enabled_deform.1;
-				Some(direct_deform)
-			} else {
-				None
-			}
+		// Summed in one order every time (a HashMap's order differs between
+		// puppets and processes, and so would the sum's bits).
+		let mut sources: Vec<_> = self.stack.iter().filter(|(_, enabled_deform)| enabled_deform.0).collect();
+		sources.sort_by_key(|(source, _)| **source);
+		let direct_deforms = sources.into_iter().map(|(_, enabled_deform)| {
+			let Deform::Direct(ref direct_deform) = enabled_deform.1;
+			direct_deform
 		});
 		linear_combine(direct_deforms, result);
 	}

@@ -223,7 +223,7 @@ pub struct Mesh {
 /* --- DEFORM STACK --- */
 
 /// Source of a deform.
-#[derive(Hash, PartialEq, Eq, Copy, Clone)]
+#[derive(Hash, PartialEq, Eq, PartialOrd, Ord, Copy, Clone)]
 #[allow(unused)]
 pub(crate) enum DeformSource {
 	Param(ParamUuid),
