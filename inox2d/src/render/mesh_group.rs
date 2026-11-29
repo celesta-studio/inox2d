@@ -68,7 +68,7 @@ struct Group {
 	width: i32,
 	/// Per whole point of the bounds, row by row: 1 + the triangle holding it,
 	/// or 0.
-	bit_mask: Vec<u32>,
+	bit_mask: Vec<u16>,
 	/// Per triangle: its rest shape to coordinates along its two edges.
 	offset_matrices: Vec<Mat3>,
 	/// Per triangle, this frame: its rest shape to its deformed shape.
@@ -99,6 +99,18 @@ impl Group {
 		}
 		let vertices = &mesh.vertices;
 		let count = mesh.indices.len() / 3;
+		if let Err(why) = Self::check(mesh) {
+			tracing::warn!("A MeshGroup deforms nothing: {why}");
+			return Group {
+				deform: group.deform,
+				..Group::new(dynamic, &Mesh {
+					vertices: Vec::new(),
+					uvs: Vec::new(),
+					indices: Vec::new(),
+					origin: Vec2::ZERO,
+				})
+			};
+		}
 		group.bounds = bounds(vertices.iter());
 		for i in 0..count {
 			let [p1, p2, p3] = triangle(vertices, &mesh.indices, i);
@@ -141,12 +153,37 @@ impl Group {
 					let p = Vec2::new((left + x) as f32, (top + y) as f32);
 					if in_triangle(p, t) {
 						let p = p - Vec2::new(b.x, b.y);
-						group.bit_mask[(p.y as i32 * group.width + p.x as i32) as usize] = i as u32 + 1;
+						group.bit_mask[(p.y as i32 * group.width + p.x as i32) as usize] = i as u16 + 1;
 					}
 				}
 			}
 		}
 		group
+	}
+
+	/// Why `mesh` (from a file) cannot be a group's: whole triangles of its
+	/// vertices, finite, in bounds of at most `MAX_POINTS` whole points, and
+	/// at most `u16::MAX` triangles, as Inochi2D's mask holds.
+	fn check(mesh: &Mesh) -> Result<(), String> {
+		const MAX_POINTS: f64 = (1u64 << 24) as f64;
+		if mesh.indices.len() % 3 != 0 {
+			return Err(format!("{} indices are not whole triangles", mesh.indices.len()));
+		}
+		if mesh.indices.len() / 3 > u16::MAX as usize {
+			return Err(format!("{} triangles", mesh.indices.len() / 3));
+		}
+		if let Some(index) = mesh.indices.iter().find(|i| **i as usize >= mesh.vertices.len()) {
+			return Err(format!("index {index} is past its {} vertices", mesh.vertices.len()));
+		}
+		if !mesh.vertices.iter().all(|v| v.is_finite()) {
+			return Err("its vertices are not finite".to_owned());
+		}
+		let b = bounds(mesh.vertices.iter());
+		let points = (f64::from(b.z) - f64::from(b.x) + 1.0) * (f64::from(b.w) - f64::from(b.y) + 1.0);
+		if points > MAX_POINTS {
+			return Err(format!("its bounds hold {points} whole points"));
+		}
+		Ok(())
 	}
 
 	/// `update`: each triangle's transform for this frame's deformation, and
@@ -231,8 +268,10 @@ impl MeshGroupCtx {
 			let (Some(group), Some(mesh)) = (comps.get::<MeshGroup>(node.uuid), comps.get::<Mesh>(node.uuid)) else {
 				continue;
 			};
-			ctx.groups.insert(node.uuid, Group::new(group.dynamic, mesh));
-			if mesh.indices.is_empty() {
+			let built = Group::new(group.dynamic, mesh);
+			let has_triangles = !built.offset_matrices.is_empty();
+			ctx.groups.insert(node.uuid, built);
+			if !has_triangles {
 				continue;
 			}
 			for child in nodes.get_children(node.uuid) {
@@ -416,6 +455,26 @@ mod tests {
 		// Below the diagonal is triangle 1 (0, 1, 2), above it triangle 2.
 		assert_eq!(group.bit_mask[(2 * 11 + 8) as usize], 1);
 		assert_eq!(group.bit_mask[(8 * 11 + 2) as usize], 2);
+	}
+
+	#[test]
+	fn a_mesh_that_cannot_be_a_group_deforms_nothing() {
+		let past = Mesh {
+			indices: vec![0, 1, 9],
+			..square()
+		};
+		let huge = Mesh {
+			vertices: vec![vec2(0.0, 0.0), vec2(1e9, 0.0), vec2(0.0, 1e9)],
+			indices: vec![0, 1, 2],
+			..square()
+		};
+		for mesh in [past, huge] {
+			let mut group = Group::new(false, &mesh);
+			assert!(group.offset_matrices.is_empty());
+			assert_eq!(group.deform.len(), mesh.vertices.len());
+			group.update(&mesh, Mat4::IDENTITY);
+			assert!(near(group.moved(vec2(0.5, 0.5)), vec2(0.5, 0.5)));
+		}
 	}
 
 	#[test]
