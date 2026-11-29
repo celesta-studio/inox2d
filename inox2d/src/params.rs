@@ -4,9 +4,39 @@ use glam::{vec2, Vec2};
 
 use crate::math::{
 	deform::Deform,
-	interp::{bi_interpolate_f32, bi_interpolate_vec2s_additive, InterpRange, InterpolateMode},
+	interp::{bi_interpolate_f32, bi_interpolate_vec2s_additive, cubic, InterpRange, InterpolateMode},
 	matrix::Matrix2d,
 };
+
+/// Where `v` is between `range`'s ends, 0 to 1 (0 for a single point).
+fn segment(range: InterpRange<f32>, v: f32) -> f32 {
+	if range.end == range.beg {
+		0.0
+	} else {
+		(v - range.beg) / (range.end - range.beg)
+	}
+}
+
+/// Inochi2D's `interpolateCubic`: the value `t` of the way from point
+/// (`x`, `y`) of an `xs` by `ys` grid, through the points around it
+/// (repeating the edge ones).
+fn cubic_point<T>(at: impl Fn(usize, usize) -> T, (xs, ys): (usize, usize), (x, y): (usize, usize), t: Vec2, is_vec2: bool) -> T
+where
+	T: Copy + std::ops::Mul<f32, Output = T> + std::ops::Add<Output = T> + std::ops::Sub<Output = T>,
+{
+	if xs < 2 {
+		return at(0, 0);
+	}
+	let (x0, x3) = (x.saturating_sub(1), (x + 2).min(xs - 1));
+	let row = |yp: usize| cubic(at(x0, yp), at(x, yp), at(x + 1, yp), at(x3, yp), t.x);
+	if is_vec2 {
+		let last = ys.saturating_sub(1) as isize;
+		let yp = |k: isize| (y as isize + k - 1).clamp(0, last) as usize;
+		cubic(row(yp(0)), row(yp(1)), row(yp(2)), row(yp(3)), t.y)
+	} else {
+		row(0)
+	}
+}
 use crate::node::{
 	components::{DeformSource, DeformStack, Drawable, Mesh, TransformStore, ZSort},
 	InoxNodeUuid,
@@ -130,84 +160,81 @@ impl Param {
 
 			let val_normed = val_normed.clamp(range_in.beg, range_in.end);
 
+			let grid = (self.axis_points.x.len(), self.axis_points.y.len());
+			let offset = vec2(
+				segment(range_in.to_x(), val_normed.x),
+				segment(range_in.to_y(), val_normed.y),
+			);
+			let cubic_mode = binding.interpolate_mode == InterpolateMode::Cubic;
+			let value = |matrix: &Matrix2d<f32>| -> f32 {
+				if cubic_mode {
+					cubic_point(|x, y| matrix[(x, y)], grid, (x_mindex, y_mindex), offset, self.is_vec2)
+				} else {
+					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
+					bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode)
+				}
+			};
+
 			match binding.values {
 				BindingValues::ZSort(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps.get_mut::<ZSort>(binding.node).unwrap().0 +=
-						bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						value(matrix);
 				}
 				BindingValues::TransformTX(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps
 						.get_mut::<TransformStore>(binding.node)
 						.unwrap()
 						.relative
 						.translation
-						.x += bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						.x += value(matrix);
 				}
 				BindingValues::TransformTY(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps
 						.get_mut::<TransformStore>(binding.node)
 						.unwrap()
 						.relative
 						.translation
-						.y += bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						.y += value(matrix);
 				}
 				BindingValues::TransformTZ(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps
 						.get_mut::<TransformStore>(binding.node)
 						.unwrap()
 						.relative
 						.translation
-						.z += bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						.z += value(matrix);
 				}
 				BindingValues::TransformSX(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps.get_mut::<TransformStore>(binding.node).unwrap().relative.scale.x *=
-						bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						value(matrix);
 				}
 				BindingValues::TransformSY(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps.get_mut::<TransformStore>(binding.node).unwrap().relative.scale.y *=
-						bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						value(matrix);
 				}
 				BindingValues::TransformRX(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps
 						.get_mut::<TransformStore>(binding.node)
 						.unwrap()
 						.relative
 						.rotation
-						.x += bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						.x += value(matrix);
 				}
 				BindingValues::TransformRY(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps
 						.get_mut::<TransformStore>(binding.node)
 						.unwrap()
 						.relative
 						.rotation
-						.y += bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						.y += value(matrix);
 				}
 				BindingValues::TransformRZ(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps
 						.get_mut::<TransformStore>(binding.node)
 						.unwrap()
 						.relative
 						.rotation
-						.z += bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						.z += value(matrix);
 				}
 				BindingValues::Deform(ref matrix) => {
 					let out_top = InterpRange::new(
@@ -236,14 +263,26 @@ impl Param {
 						let mut direct_deform: Vec<Vec2> = Vec::with_capacity(vert_len);
 						direct_deform.resize(vert_len, Vec2::ZERO);
 
-						bi_interpolate_vec2s_additive(
-							val_normed,
-							range_in,
-							out_top,
-							out_bottom,
-							binding.interpolate_mode,
-							&mut direct_deform,
-						);
+						if cubic_mode {
+							for (i, deform) in direct_deform.iter_mut().enumerate() {
+								*deform = cubic_point(
+									|x, y| matrix[(x, y)][i],
+									grid,
+									(x_mindex, y_mindex),
+									offset,
+									self.is_vec2,
+								);
+							}
+						} else {
+							bi_interpolate_vec2s_additive(
+								val_normed,
+								range_in,
+								out_top,
+								out_bottom,
+								binding.interpolate_mode,
+								&mut direct_deform,
+							);
+						}
 
 						direct_deform
 					};
@@ -254,46 +293,32 @@ impl Param {
 						.push(DeformSource::Param(self.uuid), Deform::Direct(direct_deform));
 				}
 				BindingValues::TintR(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps.get_mut::<Drawable>(binding.node).unwrap().blending.tint.x *=
-						bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						value(matrix);
 				}
 				BindingValues::TintG(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps.get_mut::<Drawable>(binding.node).unwrap().blending.tint.y *=
-						bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						value(matrix);
 				}
 				BindingValues::TintB(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps.get_mut::<Drawable>(binding.node).unwrap().blending.tint.z *=
-						bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						value(matrix);
 				}
 				BindingValues::ScreenTintR(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps.get_mut::<Drawable>(binding.node).unwrap().blending.screen_tint.x +=
-						bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						value(matrix);
 				}
 				BindingValues::ScreenTintG(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps.get_mut::<Drawable>(binding.node).unwrap().blending.screen_tint.y +=
-						bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						value(matrix);
 				}
 				BindingValues::ScreenTintB(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps.get_mut::<Drawable>(binding.node).unwrap().blending.screen_tint.z +=
-						bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						value(matrix);
 				}
 				BindingValues::Opacity(ref matrix) => {
-					let (out_top, out_bottom) = ranges_out(matrix, x_mindex, x_maxdex, y_mindex, y_maxdex);
-
 					comps.get_mut::<Drawable>(binding.node).unwrap().blending.opacity *=
-						bi_interpolate_f32(val_normed, range_in, out_top, out_bottom, binding.interpolate_mode);
+						value(matrix);
 				}
 			}
 		}

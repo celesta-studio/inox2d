@@ -6,7 +6,22 @@ pub enum InterpolateMode {
 	Nearest,
 	/// Linear interpolation
 	Linear,
-	// there's more but I'm not adding them for now.
+	/// Cubic (Catmull-Rom) through the points around, as Inochi2D's
+	/// `interpolateCubic`. It needs those points, so `Param` interpolates it
+	/// itself; the two-point functions here interpolate it linearly.
+	Cubic,
+}
+
+/// Inochi2D's `cubic` (inmath): Catmull-Rom between `p1` and `p2`.
+pub fn cubic<T>(p0: T, p1: T, p2: T, p3: T, t: f32) -> T
+where
+	T: Copy + std::ops::Mul<f32, Output = T> + std::ops::Add<Output = T> + std::ops::Sub<Output = T>,
+{
+	let a = p0 * -0.5 + p1 * 1.5 - p2 * 1.5 + p3 * 0.5;
+	let b = p0 - p1 * 2.5 + p2 * 2.0 - p3 * 0.5;
+	let c = p0 * -0.5 + p2 * 0.5;
+	let d = p1;
+	a * (t * t * t) + b * (t * t) + c * t + d
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -90,7 +105,7 @@ fn interpolate_linear(t: f32, range_in: InterpRange<f32>, range_out: InterpRange
 pub fn interpolate_f32(t: f32, range_in: InterpRange<f32>, range_out: InterpRange<f32>, mode: InterpolateMode) -> f32 {
 	match mode {
 		InterpolateMode::Nearest => interpolate_nearest(t, range_in, range_out),
-		InterpolateMode::Linear => interpolate_linear(t, range_in, range_out),
+		InterpolateMode::Linear | InterpolateMode::Cubic => interpolate_linear(t, range_in, range_out),
 	}
 }
 

@@ -479,6 +479,7 @@ fn deserialize_binding(obj: JsonObject) -> InoxParseResult<Binding> {
 		interpolate_mode: match obj.get_str("interpolate_mode")? {
 			"Linear" => InterpolateMode::Linear,
 			"Nearest" => InterpolateMode::Nearest,
+			"Cubic" => InterpolateMode::Cubic,
 			a => return Err(InoxParseError::UnknownInterpolateMode(a.to_owned())),
 		},
 		values: deserialize_binding_values(obj.get_str("param_name")?, obj.get_list("values")?)?,
