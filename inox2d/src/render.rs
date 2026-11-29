@@ -372,7 +372,7 @@ impl<T: InoxRenderer> InoxRendererExt for T {
 						}
 					}
 
-					self.draw_drawable(as_mask, comps, *uuid)
+					self.draw_drawable(puppet, as_mask, comps, *uuid)
 				}
 				DrawableKind::Composite { .. } => panic!("Composite inside Composite not allowed."),
 			}
