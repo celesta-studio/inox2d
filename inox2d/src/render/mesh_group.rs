@@ -171,7 +171,7 @@ impl Group {
 	/// at most `u16::MAX` triangles, as Inochi2D's mask holds.
 	fn check(mesh: &Mesh) -> Result<(), String> {
 		const MAX_POINTS: f64 = (1u64 << 24) as f64;
-		if mesh.indices.len() % 3 != 0 {
+		if !mesh.indices.len().is_multiple_of(3) {
 			return Err(format!("{} indices are not whole triangles", mesh.indices.len()));
 		}
 		if mesh.indices.len() / 3 > u16::MAX as usize {
