@@ -36,6 +36,13 @@ impl<T: Pendulum> SimplePhysicsCtx for T {
 		self.set_bob(bob);
 	}
 
+	/// Hanging its length below the anchor, still: where gravity leaves a
+	/// rigid pendulum, and a spring pendulum too, whose rest length gives
+	/// way to gravity by exactly that much.
+	fn rest(&mut self, props: &SimplePhysicsProps, anchor: &Vec2) {
+		self.set_bob(*anchor + Vec2::new(0.0, props.1.props.length));
+	}
+
 	fn calc_output(&self, props: &SimplePhysicsProps, transform: &TransformStore, anchor: Vec2) -> Vec2 {
 		let oscale = props.1.props.output_scale;
 		let bob = self.get_bob();

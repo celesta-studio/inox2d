@@ -32,6 +32,8 @@ pub trait SimplePhysicsCtx {
 	fn tick(&mut self, props: &SimplePhysicsProps, anchor: &Self::Anchor, t: f32, dt: f32);
 	/// Convert simulation result into a parameter value to set.
 	fn calc_output(&self, props: &SimplePhysicsProps, transform: &TransformStore, anchor: Self::Anchor) -> Vec2;
+	/// Put the system at rest for `anchor`.
+	fn rest(&mut self, props: &SimplePhysicsProps, anchor: &Self::Anchor);
 }
 
 /// Auto implemented trait for all `impl SimplePhysicsCtx`.
@@ -67,60 +69,27 @@ impl<T: SimplePhysicsCtx> SimplePhysicsCtxCommon for T {
 pub(crate) struct PhysicsCtx {
 	/// Time since first simulation step.
 	t: f32,
+	/// How many steps were taken (counting to 2).
+	steps: u8,
 	param_uuid_to_name: HashMap<ParamUuid, String>,
 }
 
 impl PhysicsCtx {
 	/// MODIFIES puppet. In addition to initializing self, installs physics contexts in the World of components
 	pub fn new(puppet: &mut Puppet) -> Self {
-		// As Inochi2D's `reset`, each bob starts hanging its length below its
-		// anchor in the rest pose.
-		if let Some(transform_ctx) = puppet.transform_ctx.as_mut() {
-			transform_ctx.reset(&puppet.nodes, &mut puppet.node_comps);
-			transform_ctx.update(&puppet.nodes, &mut puppet.node_comps);
-		}
 		for node in puppet.nodes.iter() {
 			if let Some(simple_physics) = puppet.node_comps.get::<SimplePhysics>(node.uuid).cloned() {
-				// The anchor Inochi2D 0.8.7 resets a pendulum to is the
-				// parent's origin: the node's transform is cached while it is
-				// constructed, before its own transform is read, and nothing
-				// invalidates it until the first update.
-				let parent = match node.lock_to_root {
-					true => puppet.nodes.root_node_id,
-					false => puppet.nodes.get_parent(node.uuid).uuid,
-				};
-				let bob = puppet.node_comps.get::<TransformStore>(parent).map(|transform| {
-					let anchor = match simple_physics.local_only {
-						true => puppet
-							.node_comps
-							.get::<TransformStore>(node.uuid)
-							.unwrap()
-							.relative
-							.translation
-							.truncate(),
-						false => (transform.absolute * glam::Vec4::new(0.0, 0.0, 0.0, 1.0)).truncate().truncate(),
-					};
-					anchor + Vec2::new(0.0, simple_physics.props.length)
-				});
-				let bob = bob.unwrap_or(Vec2::ZERO);
 				puppet.node_comps.add(node.uuid, MovedAnchor::default());
 				match simple_physics.model_type {
-					PhysicsModel::RigidPendulum => {
-						let mut ctx = RigidPendulumCtx::default();
-						ctx.bob = bob;
-						puppet.node_comps.add(node.uuid, ctx);
-					}
-					PhysicsModel::SpringPendulum => {
-						let mut ctx = SpringPendulumCtx::default();
-						ctx.state.vars.bob_pos = bob;
-						puppet.node_comps.add(node.uuid, ctx);
-					}
+					PhysicsModel::RigidPendulum => puppet.node_comps.add(node.uuid, RigidPendulumCtx::default()),
+					PhysicsModel::SpringPendulum => puppet.node_comps.add(node.uuid, SpringPendulumCtx::default()),
 				}
 			}
 		}
 
 		Self {
 			t: 0.,
+			steps: 0,
 			param_uuid_to_name: puppet.params.iter().map(|p| (p.1.uuid, p.0.to_owned())).collect(),
 		}
 	}
@@ -148,6 +117,9 @@ impl PhysicsCtx {
 				let props = &(puppet_physics, &simple_physics);
 				// Where a MeshGroup moved the node last frame, if it did.
 				let moved = comps.get_mut::<MovedAnchor>(node.uuid).and_then(|moved| moved.0.take());
+				// The first frame's pose includes where MeshGroups moved the
+				// node in it, which the second step is the first to see.
+				let at_rest = self.steps == 0 || (self.steps == 1 && moved.is_some());
 				let transform = &moved.unwrap_or_else(|| {
 					comps
 						.get::<TransformStore>(node.uuid)
@@ -155,10 +127,22 @@ impl PhysicsCtx {
 						.clone()
 				});
 
+				// Each system starts at rest for its anchor in the first frame's
+				// pose, so nothing swings as the puppet appears. (Inochi2D 0.8.7
+				// starts each bob below its parent's origin in the rest pose, a
+				// transform it cached before reading the node's own, and some
+				// swing as a puppet loads.)
+				fn run(ctx: &mut impl SimplePhysicsCtx, props: &SimplePhysicsProps, transform: &TransformStore, at_rest: bool, t: f32, dt: f32) -> Vec2 {
+					if at_rest {
+						let anchor = ctx.calc_anchor(props, transform);
+						ctx.rest(props, &anchor);
+					}
+					ctx.update(props, transform, t, dt)
+				}
 				let param_value = if let Some(rigid_pendulum_ctx) = comps.get_mut::<RigidPendulumCtx>(node.uuid) {
-					Some(rigid_pendulum_ctx.update(props, transform, self.t, dt))
+					Some(run(rigid_pendulum_ctx, props, transform, at_rest, self.t, dt))
 				} else if let Some(spring_pendulum_ctx) = comps.get_mut::<SpringPendulumCtx>(node.uuid) {
-					Some(spring_pendulum_ctx.update(props, transform, self.t, dt))
+					Some(run(spring_pendulum_ctx, props, transform, at_rest, self.t, dt))
 				} else {
 					None
 				};
@@ -178,6 +162,7 @@ impl PhysicsCtx {
 		}
 
 		self.t += dt;
+		self.steps = self.steps.saturating_add(1).min(2);
 
 		values_to_apply
 	}
