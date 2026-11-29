@@ -153,7 +153,10 @@ impl Group {
 					let p = Vec2::new((left + x) as f32, (top + y) as f32);
 					if in_triangle(p, t) {
 						let p = p - Vec2::new(b.x, b.y);
-						group.bit_mask[(p.y as i32 * group.width + p.x as i32) as usize] = i as u16 + 1;
+						let at = p.y as i64 * group.width as i64 + p.x as i64;
+						if let Some(bit) = usize::try_from(at).ok().and_then(|at| group.bit_mask.get_mut(at)) {
+							*bit = i as u16 + 1;
+						}
 					}
 				}
 			}
@@ -178,10 +181,22 @@ impl Group {
 		if !mesh.vertices.iter().all(|v| v.is_finite()) {
 			return Err("its vertices are not finite".to_owned());
 		}
-		let b = bounds(mesh.vertices.iter());
-		let points = (f64::from(b.z) - f64::from(b.x) + 1.0) * (f64::from(b.w) - f64::from(b.y) + 1.0);
+		// Where f32 holds every whole number, so whole points stay apart.
+		const MAX_COORDINATE: f32 = (1u32 << 24) as f32;
+		if !mesh.vertices.iter().all(|v| v.x.abs() < MAX_COORDINATE && v.y.abs() < MAX_COORDINATE) {
+			return Err("its vertices are too far out".to_owned());
+		}
+		let area = |b: Vec4| (f64::from(b.z) - f64::from(b.x) + 1.0) * (f64::from(b.w) - f64::from(b.y) + 1.0);
+		let points = area(bounds(mesh.vertices.iter()));
 		if points > MAX_POINTS {
 			return Err(format!("its bounds hold {points} whole points"));
+		}
+		// Each triangle's bounds are tested point by point.
+		let tested: f64 = (0..mesh.indices.len() / 3)
+			.map(|i| area(bounds(triangle(&mesh.vertices, &mesh.indices, i).iter())))
+			.sum();
+		if tested > 4.0 * MAX_POINTS {
+			return Err(format!("its triangles' bounds hold {tested} whole points"));
 		}
 		Ok(())
 	}
@@ -215,7 +230,12 @@ impl Group {
 	fn moved(&self, c: Vec2) -> Vec2 {
 		let b = self.bounds;
 		if b.x <= c.x && c.x < b.z && b.y <= c.y && c.y < b.w {
-			let bit = self.bit_mask[((c.y - b.y) as i32 * self.width + (c.x - b.x) as i32) as usize];
+			let at = (c.y - b.y) as i64 * self.width as i64 + (c.x - b.x) as i64;
+			let bit = usize::try_from(at)
+				.ok()
+				.and_then(|at| self.bit_mask.get(at))
+				.copied()
+				.unwrap_or(0);
 			if bit > 0 {
 				return (self.transform_matrices[bit as usize - 1] * c.extend(1.0)).truncate();
 			}
@@ -468,7 +488,13 @@ mod tests {
 			indices: vec![0, 1, 2],
 			..square()
 		};
-		for mesh in [past, huge] {
+		// Small bounds, but 4000 triangles each over all of them.
+		let repeated = Mesh {
+			vertices: vec![vec2(0.0, 0.0), vec2(4000.0, 0.0), vec2(0.0, 4000.0)],
+			indices: [0, 1, 2].repeat(4000),
+			..square()
+		};
+		for mesh in [past, huge, repeated] {
 			let mut group = Group::new(false, &mesh);
 			assert!(group.offset_matrices.is_empty());
 			assert_eq!(group.deform.len(), mesh.vertices.len());
