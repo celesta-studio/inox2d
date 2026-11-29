@@ -1,17 +1,19 @@
 mod deform_stack;
+mod mesh_group;
 mod vertex_buffers;
 
 use std::collections::HashSet;
 use std::mem::swap;
 
 use crate::node::{
-	components::{DeformStack, Drawable, Mask, Masks, ZSort},
+	components::{DeformStack, Drawable, Mask, Masks, Mesh, ZSort},
 	drawables::{CompositeComponents, DrawableKind, TexturedMeshComponents},
 	InoxNodeUuid,
 };
 use crate::params::BindingValues;
 use crate::puppet::{InoxNodeTree, Puppet, World};
 
+use mesh_group::MeshGroupCtx;
 pub use vertex_buffers::VertexBuffers;
 
 /// Additional info per node for rendering a TexturedMesh:
@@ -39,6 +41,8 @@ pub struct RenderCtx {
 	/// - including standalone parts and composite parents,
 	/// - excluding (TODO: plain mesh masks) and composite children.
 	root_drawables_zsorted: Vec<InoxNodeUuid>,
+	/// MeshGroups and the nodes they move.
+	mesh_groups: MeshGroupCtx,
 }
 
 impl RenderCtx {
@@ -55,7 +59,19 @@ impl RenderCtx {
 				}
 			});
 		}
-		// TODO: Further fill the set when Meshgroup is implemented.
+		let mesh_groups = MeshGroupCtx::new(nodes, comps);
+		nodes_to_deform.extend(mesh_groups.deformed());
+		// A group gets its own deformation from params like a Part.
+		let groups: Vec<_> = nodes
+			.iter()
+			.filter(|node| comps.get::<crate::node::components::MeshGroup>(node.uuid).is_some())
+			.map(|node| node.uuid)
+			.collect();
+		for id in groups {
+			if let Some(vert_len) = comps.get::<Mesh>(id).map(|mesh| mesh.vertices.len()) {
+				comps.add(id, DeformStack::new(vert_len));
+			}
+		}
 
 		let mut vertex_buffers = VertexBuffers::default();
 
@@ -120,6 +136,7 @@ impl RenderCtx {
 		Self {
 			vertex_buffers,
 			root_drawables_zsorted,
+			mesh_groups,
 		}
 	}
 
@@ -208,6 +225,10 @@ impl RenderCtx {
 					}
 				}
 			}
+		}
+
+		if !self.mesh_groups.is_empty() {
+			self.mesh_groups.apply(nodes, comps, &mut self.vertex_buffers.deforms);
 		}
 
 		root_drawable_uuid_zsort_vec.sort_by(|a, b| a.1.total_cmp(&b.1).reverse());

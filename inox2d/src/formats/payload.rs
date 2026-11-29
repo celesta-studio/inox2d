@@ -225,6 +225,25 @@ fn deserialize_mesh(obj: JsonObject) -> InoxParseResult<Mesh> {
 	})
 }
 
+/// A MeshGroup's mesh: Inochi Creator writes `null` UVs or indices for a
+/// group without a mesh, which then deforms nothing.
+fn deserialize_mesh_group_mesh(obj: JsonObject) -> InoxParseResult<Mesh> {
+	let indices = match obj.get_list("indices") {
+		Ok(indices) => indices.iter().map_while(JsonValue::as_u32).collect::<Vec<_>>(),
+		Err(_) => Vec::new(),
+	};
+	let uvs = match obj.get_list("uvs") {
+		Ok(uvs) => deserialize_vec2s_flat(uvs)?,
+		Err(_) => Vec::new(),
+	};
+	Ok(Mesh {
+		vertices: deserialize_vec2s_flat(obj.get_list("verts")?)?,
+		uvs,
+		indices,
+		origin: obj.get_vec2("origin").unwrap_or_default(),
+	})
+}
+
 fn deserialize_mask(obj: JsonObject) -> InoxParseResult<Mask> {
 	Ok(Mask {
 		source: InoxNodeUuid(obj.get_u32("source")?),
@@ -330,7 +349,32 @@ impl Puppet {
 			}
 			"Composite" => {
 				self.node_comps.add(id, deserialize_drawable(data)?);
-				self.node_comps.add(id, Composite {});
+				self.node_comps.add(
+					id,
+					Composite {
+						// Inochi2D's legacy default when a file does not say.
+						propagate_mesh_group: data.get_bool("propagate_meshgroup").unwrap_or(false),
+					},
+				);
+			}
+			"MeshGroup" => {
+				self.node_comps.add(
+					id,
+					MeshGroup {
+						dynamic: data.get_bool("dynamic_deformation").unwrap_or(false),
+						translate_children: data.get_bool("translate_children").unwrap_or(false),
+					},
+				);
+				let mesh = match data.get_object("mesh") {
+					Ok(mesh) => vals("mesh", deserialize_mesh_group_mesh(mesh))?,
+					Err(_) => Mesh {
+						vertices: Vec::new(),
+						uvs: Vec::new(),
+						indices: Vec::new(),
+						origin: Vec2::ZERO,
+					},
+				};
+				self.node_comps.add(id, mesh);
 			}
 			"SimplePhysics" => {
 				self.node_comps.add(id, deserialize_simple_physics(data)?);
