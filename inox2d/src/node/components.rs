@@ -189,6 +189,12 @@ impl Default for PhysicsProps {
 	}
 }
 
+/// The transform a physics node had after a MeshGroup moved it last frame,
+/// if one did: Inochi2D's next physics step takes its anchor from it
+/// (`prevAnchorSet`), as the move comes after physics within a frame.
+#[derive(Default)]
+pub(crate) struct MovedAnchor(pub Option<TransformStore>);
+
 /// Physical states for simulating a rigid pendulum.
 #[derive(Default)]
 pub(crate) struct RigidPendulumCtx {

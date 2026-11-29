@@ -5,7 +5,9 @@ use std::collections::HashMap;
 
 use glam::Vec2;
 
-use crate::node::components::{PhysicsModel, RigidPendulumCtx, SimplePhysics, SpringPendulumCtx, TransformStore};
+use crate::node::components::{
+	MovedAnchor, PhysicsModel, RigidPendulumCtx, SimplePhysics, SpringPendulumCtx, TransformStore,
+};
 use crate::params::ParamUuid;
 use crate::puppet::{InoxNodeTree, Puppet, World};
 
@@ -42,17 +44,20 @@ impl<T: SimplePhysicsCtx> SimplePhysicsCtxCommon for T {
 	fn update(&mut self, props: &SimplePhysicsProps, transform: &TransformStore, t: f32, dt: f32) -> Vec2 {
 		// Timestep is limited to 10 seconds.
 		// If you're getting 0.1 FPS, you have bigger issues to deal with.
-		let mut dt = dt.min(10.);
+		let mut h = dt.min(10.);
 
 		let anchor = self.calc_anchor(props, transform);
 
-		// Minimum physics timestep: 0.01s. If not satisfied, break simulation into steps.
+		// Minimum physics timestep: 0.01s. If not satisfied, break simulation
+		// into steps. As Inochi2D's `updateDriver`, the remainder is a step of
+		// its own even when it is 0: a pendulum still follows its anchor.
 		let mut t = t;
-		while dt > 0. {
-			self.tick(props, &anchor, t, dt.min(0.01));
+		while h > 0.01 {
+			self.tick(props, &anchor, t, 0.01);
 			t += 0.01;
-			dt -= 0.01;
+			h -= 0.01;
 		}
+		self.tick(props, &anchor, t, h);
 
 		self.calc_output(props, transform, anchor)
 	}
@@ -68,11 +73,48 @@ pub(crate) struct PhysicsCtx {
 impl PhysicsCtx {
 	/// MODIFIES puppet. In addition to initializing self, installs physics contexts in the World of components
 	pub fn new(puppet: &mut Puppet) -> Self {
+		// As Inochi2D's `reset`, each bob starts hanging its length below its
+		// anchor in the rest pose.
+		if let Some(transform_ctx) = puppet.transform_ctx.as_mut() {
+			transform_ctx.reset(&puppet.nodes, &mut puppet.node_comps);
+			transform_ctx.update(&puppet.nodes, &mut puppet.node_comps);
+		}
 		for node in puppet.nodes.iter() {
-			if let Some(simple_physics) = puppet.node_comps.get::<SimplePhysics>(node.uuid) {
+			if let Some(simple_physics) = puppet.node_comps.get::<SimplePhysics>(node.uuid).cloned() {
+				// The anchor Inochi2D 0.8.7 resets a pendulum to is the
+				// parent's origin: the node's transform is cached while it is
+				// constructed, before its own transform is read, and nothing
+				// invalidates it until the first update.
+				let parent = match node.lock_to_root {
+					true => puppet.nodes.root_node_id,
+					false => puppet.nodes.get_parent(node.uuid).uuid,
+				};
+				let bob = puppet.node_comps.get::<TransformStore>(parent).map(|transform| {
+					let anchor = match simple_physics.local_only {
+						true => puppet
+							.node_comps
+							.get::<TransformStore>(node.uuid)
+							.unwrap()
+							.relative
+							.translation
+							.truncate(),
+						false => (transform.absolute * glam::Vec4::new(0.0, 0.0, 0.0, 1.0)).truncate().truncate(),
+					};
+					anchor + Vec2::new(0.0, simple_physics.props.length)
+				});
+				let bob = bob.unwrap_or(Vec2::ZERO);
+				puppet.node_comps.add(node.uuid, MovedAnchor::default());
 				match simple_physics.model_type {
-					PhysicsModel::RigidPendulum => puppet.node_comps.add(node.uuid, RigidPendulumCtx::default()),
-					PhysicsModel::SpringPendulum => puppet.node_comps.add(node.uuid, SpringPendulumCtx::default()),
+					PhysicsModel::RigidPendulum => {
+						let mut ctx = RigidPendulumCtx::default();
+						ctx.bob = bob;
+						puppet.node_comps.add(node.uuid, ctx);
+					}
+					PhysicsModel::SpringPendulum => {
+						let mut ctx = SpringPendulumCtx::default();
+						ctx.state.vars.bob_pos = bob;
+						puppet.node_comps.add(node.uuid, ctx);
+					}
 				}
 			}
 		}
@@ -92,9 +134,9 @@ impl PhysicsCtx {
 	) -> HashMap<String, Vec2> {
 		let mut values_to_apply = HashMap::new();
 
-		if dt == 0. {
-			return values_to_apply;
-		} else if dt < 0. {
+		// A step of 0 still moves pendulums with their anchors and sets the
+		// params, as Inochi2D's `updateDriver` does.
+		if dt < 0. {
 			panic!("Time travel has happened.");
 		}
 
@@ -104,10 +146,14 @@ impl PhysicsCtx {
 				// need to clone to workaround comps ownership problem
 				let simple_physics = simple_physics.clone();
 				let props = &(puppet_physics, &simple_physics);
-				let transform = &comps
-					.get::<TransformStore>(node.uuid)
-					.expect("All nodes with SimplePhysics must have associated TransformStore.")
-					.clone();
+				// Where a MeshGroup moved the node last frame, if it did.
+				let moved = comps.get_mut::<MovedAnchor>(node.uuid).and_then(|moved| moved.0.take());
+				let transform = &moved.unwrap_or_else(|| {
+					comps
+						.get::<TransformStore>(node.uuid)
+						.expect("All nodes with SimplePhysics must have associated TransformStore.")
+						.clone()
+				});
 
 				let param_value = if let Some(rigid_pendulum_ctx) = comps.get_mut::<RigidPendulumCtx>(node.uuid) {
 					Some(rigid_pendulum_ctx.update(props, transform, self.t, dt))

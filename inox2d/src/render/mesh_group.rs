@@ -16,7 +16,9 @@ use std::collections::HashMap;
 
 use glam::{Mat3, Mat4, Vec2, Vec3, Vec4, Vec4Swizzles};
 
-use crate::node::components::{Composite, DeformStack, Mesh, MeshGroup, TexturedMesh, TransformStore};
+use crate::node::components::{
+	Composite, DeformStack, Mesh, MeshGroup, MovedAnchor, SimplePhysics, TexturedMesh, TransformStore,
+};
 use crate::node::{InoxNode, InoxNodeUuid};
 use crate::puppet::{InoxNodeTree, World};
 
@@ -423,12 +425,27 @@ impl MeshGroupCtx {
 		} else if filter == Filter::Pre {
 			// A node moved by its translation, as its parent's transform sees it.
 			let local = node.trans_offset.translation.truncate();
+			let anchor = |comps: &World| {
+				let store = comps.get::<TransformStore>(id).unwrap();
+				match comps.get::<SimplePhysics>(id).map(|physics| physics.local_only) {
+					Some(true) => store.relative.translation.truncate(),
+					_ => (store.absolute * Vec4::new(0.0, 0.0, 0.0, 1.0)).xy(),
+				}
+			};
+			let before = anchor(comps);
 			let store = comps.get_mut::<TransformStore>(id).unwrap();
 			let mut offset = [store.relative.translation.truncate() - local];
 			self.groups[&group_id].filter(&[local], &mut offset, parent_matrix);
 			store.relative.translation.x = local.x + offset[0].x;
 			store.relative.translation.y = local.y + offset[0].y;
 			Self::set_absolute(comps, node, parent);
+			// A physics node's next step anchors where the move put it.
+			if anchor(comps) != before {
+				let moved = comps.get::<TransformStore>(id).unwrap().clone();
+				if let Some(slot) = comps.get_mut::<MovedAnchor>(id) {
+					slot.0 = Some(moved);
+				}
+			}
 		}
 	}
 
