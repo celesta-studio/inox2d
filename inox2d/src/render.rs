@@ -380,22 +380,27 @@ impl<T: InoxRenderer> InoxRendererExt for T {
 				.expect("All children in zsorted_children_list should be a Drawable.");
 			match drawable_kind {
 				DrawableKind::TexturedMesh(components) => {
-					// Check for masks that reference composites, and reject
-					// them now.
-					if let Some(masks) = &components.drawable.masks {
-						for mask in masks.masks.iter() {
-							match DrawableKind::new(mask.source, comps, false) {
-								Some(DrawableKind::Composite(_)) => {
-									panic!("Composite mask source inside composite not allowed.")
-								}
-								_ => {}
-							}
-						}
+					// A composite cannot mask inside a composite: such a part
+					// is drawn without its masks, as before composites drew
+					// their parts' masks.
+					let masked_by_composite = components.drawable.masks.as_ref().is_some_and(|masks| {
+						masks.masks.iter().any(|mask| {
+							matches!(
+								DrawableKind::new(mask.source, comps, false),
+								Some(DrawableKind::Composite(_))
+							)
+						})
+					});
+					if masked_by_composite {
+						tracing::warn!("A part inside a composite is masked by a composite; drawn without its masks.");
+						self.draw_textured_mesh_content(as_mask, &components, comps.get(*uuid).unwrap(), *uuid);
+					} else {
+						self.draw_drawable(puppet, as_mask, comps, *uuid)
 					}
-
-					self.draw_drawable(puppet, as_mask, comps, *uuid)
 				}
-				DrawableKind::Composite { .. } => panic!("Composite inside Composite not allowed."),
+				DrawableKind::Composite { .. } => {
+					tracing::warn!("A composite inside a composite is not drawn.");
+				}
 			}
 		}
 

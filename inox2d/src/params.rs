@@ -294,33 +294,42 @@ impl Param {
 						.expect("Nodes being deformed must have a DeformStack component.")
 						.push(DeformSource::Param(self.uuid), Deform::Direct(direct_deform));
 				}
+				// A file's binding of these on a node that draws nothing
+				// changes nothing.
 				BindingValues::TintR(ref matrix) => {
-					comps.get_mut::<Drawable>(binding.node).unwrap().blending.tint.x *=
-						value(matrix);
+					if let Some(drawable) = comps.get_mut::<Drawable>(binding.node) {
+						drawable.blending.tint.x *= value(matrix);
+					}
 				}
 				BindingValues::TintG(ref matrix) => {
-					comps.get_mut::<Drawable>(binding.node).unwrap().blending.tint.y *=
-						value(matrix);
+					if let Some(drawable) = comps.get_mut::<Drawable>(binding.node) {
+						drawable.blending.tint.y *= value(matrix);
+					}
 				}
 				BindingValues::TintB(ref matrix) => {
-					comps.get_mut::<Drawable>(binding.node).unwrap().blending.tint.z *=
-						value(matrix);
+					if let Some(drawable) = comps.get_mut::<Drawable>(binding.node) {
+						drawable.blending.tint.z *= value(matrix);
+					}
 				}
 				BindingValues::ScreenTintR(ref matrix) => {
-					comps.get_mut::<Drawable>(binding.node).unwrap().blending.screen_tint.x +=
-						value(matrix);
+					if let Some(drawable) = comps.get_mut::<Drawable>(binding.node) {
+						drawable.blending.screen_tint.x += value(matrix);
+					}
 				}
 				BindingValues::ScreenTintG(ref matrix) => {
-					comps.get_mut::<Drawable>(binding.node).unwrap().blending.screen_tint.y +=
-						value(matrix);
+					if let Some(drawable) = comps.get_mut::<Drawable>(binding.node) {
+						drawable.blending.screen_tint.y += value(matrix);
+					}
 				}
 				BindingValues::ScreenTintB(ref matrix) => {
-					comps.get_mut::<Drawable>(binding.node).unwrap().blending.screen_tint.z +=
-						value(matrix);
+					if let Some(drawable) = comps.get_mut::<Drawable>(binding.node) {
+						drawable.blending.screen_tint.z += value(matrix);
+					}
 				}
 				BindingValues::Opacity(ref matrix) => {
-					comps.get_mut::<Drawable>(binding.node).unwrap().blending.opacity *=
-						value(matrix);
+					if let Some(drawable) = comps.get_mut::<Drawable>(binding.node) {
+						drawable.blending.opacity *= value(matrix);
+					}
 				}
 			}
 		}
